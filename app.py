@@ -1,6 +1,6 @@
 import streamlit as st
 from datetime import date, time
-
+from agent import process_request, get_followup_question
 # Page configuration
 st.set_page_config(
     page_title="AI Event Manager",
@@ -108,20 +108,70 @@ elif menu == "Upcoming Events":
 elif menu == "AI Assistant":
 
     st.header("🤖 AI Scheduling Assistant")
-
     st.write("Tell me what event you want to schedule.")
+
+    if "pending_ai_event" not in st.session_state:
+        st.session_state.pending_ai_event = None
+
+    if "ai_event_to_add" not in st.session_state:
+        st.session_state.ai_event_to_add = None
+
+    if "ai_followup" not in st.session_state:
+        st.session_state.ai_followup = ""
+
+    if st.session_state.ai_followup:
+        st.info(st.session_state.ai_followup)
 
     message = st.text_input(
         "Enter your request",
-        placeholder="Schedule an AI meeting tomorrow at 3 PM"
+        placeholder="Schedule a meeting tomorrow at 3 PM"
     )
 
     if st.button("Send"):
 
-        if message:
-            st.info("Your request: " + message)
-            st.warning(
-                "AI integration will be connected with Member 1's agent."
-            )
+        if message.strip():
+
+            try:
+                event = process_request(
+                    message,
+                    st.session_state.pending_ai_event
+                )
+
+                if event["status"] == "incomplete":
+
+                    st.session_state.pending_ai_event = event
+                    st.session_state.ai_followup = get_followup_question(event)
+                    st.warning(st.session_state.ai_followup)
+
+                else:
+
+                    st.session_state.pending_ai_event = None
+                    st.session_state.ai_followup = ""
+                    st.session_state.ai_event_to_add = event
+
+                    st.success("Event details understood!")
+                    st.json(event)
+
+            except Exception as e:
+                st.error(f"Error: {e}")
+
         else:
             st.warning("Please enter your request.")
+
+    if st.session_state.ai_event_to_add:
+
+        if st.button("Add Event to Upcoming Events"):
+
+            event = st.session_state.ai_event_to_add
+
+            st.session_state.events.append({
+                "Title": event["title"],
+                "Date": event["date"],
+                "Start": event["start_time"],
+                "End": event["end_time"],
+                "Description": event.get("description", "")
+            })
+
+            st.session_state.ai_event_to_add = None
+
+            st.success("Event added successfully!")
