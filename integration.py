@@ -1,13 +1,12 @@
 
 from datetime import datetime, timedelta
 
+from agent import process_request, get_followup_question
+from calendar_operations import create_event
+
 
 def normalize_event(event):
-    """
-    Standardize event information so that
-    AI and Google Calendar modules use
-    the same event structure.
-    """
+    """Standardize event information."""
 
     if not isinstance(event, dict):
         raise TypeError("Event must be a dictionary.")
@@ -24,18 +23,13 @@ def normalize_event(event):
         "missing_fields": []
     }
 
-    # Clean text fields
     for field in ["title", "description", "location"]:
         value = normalized[field]
         if isinstance(value, str):
             normalized[field] = value.strip() or None
 
-    # Identify missing required fields
     required_fields = [
-        "title",
-        "date",
-        "start_time",
-        "duration_minutes"
+        "title", "date", "start_time", "duration_minutes"
     ]
 
     missing = [
@@ -49,15 +43,9 @@ def normalize_event(event):
     if missing:
         return normalized
 
-    # Validate date
-    event_date = datetime.strptime(
-        normalized["date"], "%Y-%m-%d"
-    ).date()
-
-    # Validate start time
-    start = datetime.strptime(
-        normalized["start_time"], "%H:%M"
-    )
+    # Validate date and time
+    datetime.strptime(normalized["date"], "%Y-%m-%d")
+    start = datetime.strptime(normalized["start_time"], "%H:%M")
 
     duration = normalized["duration_minutes"]
 
@@ -71,7 +59,6 @@ def normalize_event(event):
 
     normalized["duration_minutes"] = duration
 
-    # Calculate end time
     end = start + timedelta(minutes=duration)
 
     normalized["end_time"] = end.strftime("%H:%M")
@@ -81,12 +68,7 @@ def normalize_event(event):
 
 
 def validate_shared_event(event):
-    """
-    Validate a normalized event before
-    sending it to the calendar module.
-    """
-
-    errors = []
+    """Validate an event before sending it to Google Calendar."""
 
     try:
         normalized = normalize_event(event)
@@ -94,9 +76,76 @@ def validate_shared_event(event):
         return ["Invalid event information."]
 
     if normalized["missing_fields"]:
-        errors.append(
+        return [
             "Missing fields: "
             + ", ".join(normalized["missing_fields"])
+        ]
+
+    return []
+
+
+def handle_calendar_request(user_message, pending_event=None):
+    """
+    Connect Gemini AI with Google Calendar.
+
+    1. Extract event information.
+    2. Normalize and validate it.
+    3. Ask follow-up questions if information is missing.
+    4. Create the Google Calendar event when complete.
+    """
+
+    try:
+        # Step 1: AI processes the request
+        ai_event = process_request(
+            user_message,
+            pending_event
         )
 
-    return errors
+        # Step 2: Normalize event details
+        event = normalize_event(ai_event)
+
+        # Step 3: Check missing information
+        if event["missing_fields"]:
+            return {
+                "status": "incomplete",
+                "event": event,
+                "question": get_followup_question(event)
+            }
+
+        # Step 4: Validate event
+        errors = validate_shared_event(event)
+
+        if errors:
+            return {
+                "status": "error",
+                "message": "; ".join(errors)
+            }
+
+        # Step 5: Prepare Google Calendar datetime values
+        start_datetime = (
+            f"{event['date']}T{event['start_time']}:00"
+        )
+
+        end_datetime = (
+            f"{event['date']}T{event['end_time']}:00"
+        )
+
+        # Step 6: Create event in Google Calendar
+        created_event = create_event(
+            title=event["title"],
+            start_datetime=start_datetime,
+            end_datetime=end_datetime,
+            description=event.get("description") or ""
+        )
+
+        return {
+            "status": "success",
+            "event": created_event,
+            "message": "Event created successfully in Google Calendar."
+        }
+
+    except Exception as error:
+        return {
+            "status": "error",
+            "message": str(error)
+        }
